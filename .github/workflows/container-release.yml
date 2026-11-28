@@ -52,7 +52,7 @@ jobs:
           docker run --rm \
             --workdir / \
             --mount "type=bind,src=$PWD/tests/test_population_exposure.py,dst=/tmp/test_population_exposure.py,readonly" \
-            "$IMAGE:$VERSION" python /tmp/test_population_exposure.py
+            "$IMAGE:$VERSION" sh -c 'python -m pip install --quiet pytest && python -m pytest -q /tmp/test_population_exposure.py'
 
   publish:
     if: github.event_name == 'release' && github.event.action == 'published'
