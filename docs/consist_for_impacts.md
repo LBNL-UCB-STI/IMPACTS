@@ -1,10 +1,17 @@
-# Consist For Impacts
+# Consist For IMPACTS
+
 
 `impacts` records source inputs in its manifest; generated intermediates are written under the workspace. When running through PILATES, IMPACTS consumes the materialized BEAM files and raw UrbanSim HDF5 selected for that workflow step. It does not query Consist for a newer or latest upstream artifact. Standalone runs resolve files only under the configured BEAM output, R5, and population input paths.
 
-## Mental model
 
-Consist staging:
+## Upstream inputs
+
+- `network`: `network.csv.gz` or `network.parquet` under `beam.local_output_folder`. Duplicate candidates are an error.
+- `emissions_skims_input` and optional `events_input`: selected from the single `ITERS` tree under `beam.local_output_folder`. If multiple `ITERS` trees are present, IMPACTS asks for a narrower output root. Within that tree, it selects the highest numbered iteration.
+- `osm_network`: PILATES supplies the exact PBF path and optional Consist artifact ID in `impacts.emissions.osm_network_file` and `osm_network_artifact_id`. Standalone IMPACTS uses the first top-level `.pbf` by filename in `beam.router_directory`, matching PILATES's R5 choice; `.vex` files are logged and ignored.
+- Exposure population: read the raw year-scoped UrbanSim HDF5 selected by PILATES. IMPACTS performs resident-to-grid assignment; `impacts.population.passenger_folder` remains for fleet generation and is not an exposure fallback.
+- Other configured inputs, including vehicle type tables, EMFAC data, dispersion grids, and ISRM, are resolved from their declared settings and recorded in the manifest.
+
 
 - find an upstream file
 - log it as a Consist input artifact
@@ -50,3 +57,4 @@ Presim creates EMFAC activities and fleet outputs before BEAM. PILATES owns regi
 The governing rule for `impacts` is:
 
 “Use Consist to register the exact files selected upstream. Resolve their paths only where IMPACTS reads or writes them.”
+

@@ -185,6 +185,7 @@ def build_preprocess_manifest(
                 source_path=path,
             )
 
+
     from .pipeline.preprocessing.step4_assign_raw_population_to_grid import run as preprocess_step4
     (
         staged_population_path,
@@ -192,12 +193,14 @@ def build_preprocess_manifest(
         population_assignment,
         household_metadata_path,
     ) = preprocess_step4(
+
         pipeline_config,
         input_root,
         population_inputs=step1_outputs.get("population_inputs"),
     )
     if population_assignment is not None:
         step1_outputs["population_inputs"]["assignment"] = population_assignment
+
     if staged_population_path:
         register_local_input(
             manifest_inputs=manifest_inputs,
@@ -226,6 +229,7 @@ def build_preprocess_manifest(
         input_root,
         population_counts_path=population_counts_path,
     )
+
     if aermod_cell_attributes_path:
         register_local_input(
             manifest_inputs=manifest_inputs,

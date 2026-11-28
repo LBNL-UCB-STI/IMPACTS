@@ -208,6 +208,43 @@ def _find_unique_preferred_file(root: Path, names: list[str], *, label: str) -> 
     return None
 
 
+
+def find_unique_iters_dir(root: str) -> Optional[Path]:
+    path = Path(root)
+    if not path.exists():
+        return None
+    candidates = sorted(candidate for candidate in path.rglob("ITERS") if candidate.is_dir())
+    if len(candidates) > 1:
+        raise ValueError(
+            f"Multiple BEAM ITERS directories found under configured output root {path}; "
+            "set beam.local_output_folder to the directory for the intended BEAM run."
+        )
+    return candidates[0] if candidates else None
+
+
+def _find_unique_preferred_file(root: Path, names: list[str], *, label: str) -> Optional[str]:
+    """Find a preferred file in one configured tree without choosing among duplicate runs."""
+    for name in names:
+        direct = root / name
+        if direct.is_file():
+            return str(direct)
+    for name in names:
+        matches = sorted(
+            candidate
+            for candidate in root.rglob(name)
+            if candidate.is_file() and not candidate.name.startswith(".")
+        )
+        if len(matches) > 1:
+            raise ValueError(
+                f"Multiple {label} files named {name} found under {root}; "
+                "set the configured input folder to the intended run or provide the file explicitly."
+            )
+        if matches:
+            return str(matches[0])
+    return None
+
+
+
 def find_latest_iteration_events(iters_dir: Path) -> Optional[Path]:
     patterns = [
         ("*.events.parquet", r"/it\.(\d+)/(\d+)\.events\.parquet$"),
@@ -307,6 +344,7 @@ def resolve_latest_events_local_path(root: str) -> Optional[str]:
     return str(matches[0]) if matches else None
 
 
+
 def resolve_osm_pbf_local_path(path: Optional[str]) -> Optional[str]:
     resolved = optional_local_path(path)
     if not resolved or is_remote_path(resolved):
@@ -318,6 +356,7 @@ def resolve_osm_pbf_local_path(path: Optional[str]) -> Optional[str]:
     if match:
         return match
     raise FileNotFoundError(f"No .osm.pbf file found under configured path: {resolved}")
+
 
 
 def infer_vector_epsg(path: Optional[str]) -> Optional[int]:

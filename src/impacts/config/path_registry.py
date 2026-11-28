@@ -31,9 +31,13 @@ class PathRegistry:
         result = self.locate(name)
         if result is None:
             tag = f" '{label}'" if label else ""
+            raw = Path(str(name)).expanduser()
+            searched = [
+                str(raw.resolve()) if raw.is_absolute() else str((root / raw).resolve())
+                for root in self._roots
+            ]
             raise FileNotFoundError(
-                f"Artifact{tag} not found: '{name}'. "
-                f"Searched: {', '.join(str(r) for r in self._roots)}"
+                f"Artifact{tag} not found: '{name}'. Expected one of: {', '.join(searched)}"
             )
         return result
 
@@ -44,12 +48,12 @@ class SettingsPathResolver:
     def __init__(
         self,
         *,
-        beam_input: Optional[Path] = None,
+        beam_data_root: Optional[Path] = None,
         beam_output: Optional[Path] = None,
         impacts_input: Optional[Path] = None,
         impacts_output: Optional[Path] = None,
     ) -> None:
-        self.beam_input = beam_input
+        self.beam_data_root = beam_data_root
         self.beam_output = beam_output
         self.impacts_input = impacts_input
         self.impacts_output = impacts_output
@@ -68,7 +72,7 @@ class SettingsPathResolver:
 
         beam = getattr(settings, "beam", None)
         return cls(
-            beam_input=_r(getattr(beam, "local_input_folder", None)),
+            beam_data_root=_r(getattr(beam, "local_input_folder", None)),
             beam_output=_r(getattr(beam, "local_output_folder", None)),
             impacts_input=_r(getattr(settings.impacts, "local_input_folder", None)),
             impacts_output=_r(getattr(settings.impacts, "local_output_folder", None)),
@@ -83,29 +87,33 @@ def build_registry(
 ) -> PathRegistry:
     """Build a PathRegistry for artifact staging/provisioning.
 
-    Uses SettingsPathResolver for the canonical base roots, then adds
-    provisioner-specific region and vehicle-folder subdirectories on top.
+    Searches the configured BEAM root's selected region and shared common tree,
+    then the run outputs and explicit local roots.
 
     Search order:
-      1. beam_input, beam_input/region, beam_input/region/vehicle-tech/emissions
-      2. beam_input/vehicle_folder/emissions, beam_input/vehicle_folder/dispersions
+      1. beam.local_input_folder/region and its vehicle-tech directories
+      2. beam.local_input_folder/common and its vehicle-tech directories
       3. beam_output
       4. config_parent, cwd
     """
     resolver = SettingsPathResolver.from_settings(settings, config_path)
     roots: list[Path] = []
 
-    if resolver.beam_input:
-        bi = resolver.beam_input
-        roots.append(bi)
+    if resolver.beam_data_root:
+        bi = resolver.beam_data_root
         region = settings.run.region
+        region_root = bi / region if region else bi
         if region:
-            roots.append(bi / region)
-            roots.append(bi / region / "vehicle-tech" / "emissions")
+            roots.append(region_root)
         vehicle_folder = settings.impacts.population.vehicle_folder
         if vehicle_folder:
-            roots.append(bi / vehicle_folder / "emissions")
-            roots.append(bi / vehicle_folder / "dispersions")
+            roots.append(region_root / vehicle_folder / "emissions")
+            roots.append(region_root / vehicle_folder / "dispersions")
+        common_root = bi / "common"
+        roots.append(common_root)
+        if vehicle_folder:
+            roots.append(common_root / vehicle_folder / "emissions")
+            roots.append(common_root / vehicle_folder / "dispersions")
 
     if resolver.beam_output:
         roots.append(resolver.beam_output)

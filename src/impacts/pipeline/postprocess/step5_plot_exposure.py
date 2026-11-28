@@ -198,6 +198,7 @@ def _tertile_classes(values: pd.Series) -> pd.Series:
     return pd.qcut(values.rank(method="first"), q=3, labels=[0, 1, 2]).astype(int)
 
 
+
 def _combine_population_exposure_frames(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     combined = None
     for basis, frame in frames.items():
@@ -224,13 +225,16 @@ def _combine_population_exposure_frames(frames: dict[str, pd.DataFrame]) -> pd.D
     })
 
 
+
 def _plot_bivariate(
     inmap_exposure_gdf,
     net_gdf,
     out_path: Path,
     *,
     basemap: str = "carto",
+
     population_label: str = "population",
+
 ) -> Optional[str]:
     from matplotlib.colors import BoundaryNorm, ListedColormap
 
@@ -357,6 +361,7 @@ def run(
     progress = _map_progress(3 * len(population_bases), "Postprocess Step 5")
     exposure_frames = {}
     try:
+
         for basis, population_column, filename_prefix, label in population_bases:
             output_prefix = "" if basis == "raw_urbansim" else f"{basis}_"
             _set_progress_task(progress, f"{basis} exposure", step_label="Postprocess Step 5")
@@ -412,6 +417,7 @@ def run(
                     outputs[f"{output_prefix}bivariate_map"] = result
             for _ in range(3):
                 _advance_progress(progress)
+
     finally:
         _close_progress(progress)
 

@@ -23,7 +23,7 @@ from impacts.manifest.schema import PipelineManifest
 from impacts.manifest.schema import ActivitiesManifest
 from impacts.postprocessor import postprocess_from_pipeline_manifest
 from impacts.postprocessor import postprocess_from_settings
-from impacts.pipeline.preprocessing.step1_collect_inputs import _resolve_region_input_root
+from impacts.pipeline.preprocessing.step1_collect_inputs import _resolve_region_data_root
 from impacts.runner import run_emissions_from_pipeline_manifest
 
 
@@ -118,11 +118,21 @@ def test_example_settings_yaml_is_current_settings_file():
     assert config.impacts.pipeline.exposure is True
     assert config.impacts.exposure.primary_pm25_integration_strategy == "impute_inmap_primary_in_aermod_domain"
     assert config.impacts.population.passenger_folder == "urbansim/atlas-2019"
+    assert config.impacts.population.vehicle_folder == "vehicle-tech"
+    assert config.impacts.activities["emissions_raw_archive"] == "impacts/emissions/emissions_raw.tar.zst"
+    assert config.impacts.fleet["assignment_model"] == "impacts/emissions/fleet_assignment.yaml"
     assert config.impacts.emissions.beam.include_passenger is True
     assert config.impacts.emissions.beam.include_freight is True
     assert len(config.impacts.analysis.sector_targets) == 6
     assert config.impacts.emissions.vehicle_category_metadata_file.endswith(
         "impacts/emissions/emissions_vehicle_categories.csv"
+    )
+    assert config.impacts.dispersions.inmap.grid_path == "impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg"
+    assert config.impacts.dispersions.inmap.isrm_nox_to_no2_ratios_file == (
+        "impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz"
+    )
+    assert config.impacts.dispersions.aermod.asrv_patterns_file == (
+        "impacts/dispersion/aermod/aermod_patterns_wgs84.parquet"
     )
     assert config.impacts.emissions.defaults.default_annualization_days.light_duty == 327.0
     assert config.impacts.emissions.defaults.default_annualization_days.medium_heavy_duty == 312.0
@@ -137,14 +147,22 @@ def test_example_settings_yaml_is_current_settings_file():
     assert config.impacts.analysis.inventory_targets[0].name == "mobile_on_road"
 
 
-def test_resolve_region_input_root_accepts_direct_region_root_layout(tmp_path: Path) -> None:
-    beam_input_root = tmp_path / "beam-data-sfbay"
-    (beam_input_root / "freight").mkdir(parents=True)
-    (beam_input_root / "vehicle-tech").mkdir()
+def test_resolve_region_data_root_appends_run_region(tmp_path: Path) -> None:
+    beam_data_root = tmp_path / "beam-data"
+    expected = beam_data_root / "sfbay"
+    (expected / "vehicle-tech").mkdir(parents=True)
 
-    resolved = _resolve_region_input_root(beam_input_root=beam_input_root, region="sfbay")
+    resolved = _resolve_region_data_root(beam_data_root=beam_data_root, region="sfbay")
 
-    assert resolved == beam_input_root
+    assert resolved == expected
+
+
+def test_resolve_region_data_root_rejects_a_direct_region_root(tmp_path: Path) -> None:
+    beam_data_root = tmp_path / "beam-data-sfbay"
+    (beam_data_root / "vehicle-tech").mkdir(parents=True)
+
+    with pytest.raises(FileNotFoundError, match="BEAM data region 'sfbay'"):
+        _resolve_region_data_root(beam_data_root=beam_data_root, region="sfbay")
 
 
 def test_builtin_settings_source_of_truth_is_current() -> None:
@@ -157,6 +175,11 @@ def test_builtin_settings_source_of_truth_is_current() -> None:
     shared_keys = {"emissions", "dispersions", "exposure", "analysis"}
     assert shared_keys <= set(default_payload["impacts"])
     assert shared_keys <= set(example_payload["impacts"])
+    assert "emissions_raw_archive" not in default_payload["impacts"]["activities"]
+    assert "assignment_model" not in default_payload["impacts"]["fleet"]
+    assert "vehicle_category_metadata_file" not in default_payload["impacts"]["emissions"]
+    assert "grid_path" not in default_payload["impacts"]["dispersions"]["inmap"]
+    assert "census_bundle" not in default_payload["impacts"]["exposure"]
     assert default_config.impacts.activities["project_analysis"]["main"]["folder_in_archive"] == "sfbay-emfac-project-analysis"
     assert default_config.impacts.population.vehicle_folder == "vehicle-tech"
     assert default_config.impacts.exposure.primary_pm25_integration_strategy == "impute_inmap_primary_in_aermod_domain"
@@ -463,7 +486,9 @@ def test_settings_and_pipeline_use_vehicle_category_metadata_and_annualization_d
     assert config.impacts.population.freight_sample == 0.009900990099009901
     assert config.impacts.emissions.defaults.default_annualization_days.light_duty == 327.0
     assert config.impacts.emissions.defaults.default_annualization_days.medium_heavy_duty == 312.0
-    assert config.impacts.emissions.vehicle_category_metadata_file == "vehicle-tech/emissions/emissions_vehicle_categories.csv"
+    assert config.impacts.emissions.vehicle_category_metadata_file == (
+        "impacts/emissions/emissions_vehicle_categories.csv"
+    )
     assert config.impacts.emissions.rates_folder == "vehicle-tech/emissions/activities/2018-Baseline/rates"
     assert config.impacts.emissions.inventory.inventory_folder == "impacts/impacts_inputs/activities/2018-Baseline/inventory"
     assert config.impacts.emissions.inventory.passenger_file is None
@@ -524,6 +549,10 @@ def test_build_settings_from_pilates_template_uses_builtin_impacts_settings(tmp_
     assert config.beam.local_input_folder == "pilates/beam/production"
     assert config.beam.local_output_folder == "beam/beam_output"
     assert config.beam.router_directory == "beam/beam_output/r5/sfbay-cbg5500-weakConn-network"
+
+    assert config.impacts.emissions.osm_network_file is None
+    assert config.impacts.emissions.osm_network_artifact_id is None
+
     assert config.impacts.scenario == "2017-Baseline"
     assert config.impacts.pipeline.inmap is True
     assert config.impacts.dispersions.inmap.isrm_zarr == "~/Workspace/Simulation/sfbay/inmap/isrm_v1.2.1.zarr"
@@ -748,8 +777,10 @@ def test_build_preprocess_manifest_runs_step3_and_registers_intersections(monkey
 
     import impacts.pipeline.preprocessing.step1_collect_inputs as step1_collect_inputs
     import impacts.pipeline.preprocessing.step2_prepare_grids as step2_prepare_grids
+
     import impacts.pipeline.preprocessing.step4_assign_raw_population_to_grid as step4_assign_raw_population_to_grid
     import impacts.pipeline.preprocessing.step5_build_aermod_cell_attributes as step5_build_aermod_cell_attributes
+
     import impacts.preprocessor as preprocessor_module
 
     config_path = tmp_path / "settings.yaml"
@@ -872,6 +903,7 @@ def test_build_preprocess_manifest_runs_step3_and_registers_intersections(monkey
     monkeypatch.setattr(step1_collect_inputs, "run", _fake_step1)
     monkeypatch.setattr(step2_prepare_grids, "run", _fake_step2)
 
+
     def _fake_step4(*_args, **_kwargs):
         preprocessing_steps.append("assign_population")
         return None, None, None, None
@@ -882,6 +914,7 @@ def test_build_preprocess_manifest_runs_step3_and_registers_intersections(monkey
 
     monkeypatch.setattr(step4_assign_raw_population_to_grid, "run", _fake_step4)
     monkeypatch.setattr(step5_build_aermod_cell_attributes, "run", _fake_step5)
+
     fake_step3_module = ModuleType("impacts.pipeline.preprocessing.step3_integrate_grids")
     fake_step3_module.run = _fake_step3
     monkeypatch.setitem(sys.modules, "impacts.pipeline.preprocessing.step3_integrate_grids", fake_step3_module)
@@ -1419,6 +1452,7 @@ def test_postprocess_steps_write_named_dirs_not_analysis_subdir(monkeypatch, tmp
     monkeypatch.setattr(postprocessor_module, "_resolve_vehicle_category_metadata_path", lambda *_args, **_kwargs: output_root / "metadata.csv")
     monkeypatch.setattr(postprocessor_module, "_resolve_county_boundaries_path", lambda *_args, **_kwargs: output_root / "county.gpkg")
     monkeypatch.setattr(postprocessor_module, "_resolve_emissions_inventory_path", lambda *_args, **_kwargs: output_root / "inventory.parquet")
+
     pinned_reference = Path(_Settings.impacts.local_input_folder) / "reference" / "beam_concentration_distribution.parquet"
     pinned_reference.parent.mkdir(parents=True, exist_ok=True)
     pinned_reference.write_bytes(b"reference")
@@ -1434,6 +1468,7 @@ def test_postprocess_steps_write_named_dirs_not_analysis_subdir(monkeypatch, tmp
         },
     )
     monkeypatch.setattr(postprocessor_module, "validate_reference_grid", lambda *_args, **_kwargs: None)
+
     monkeypatch.setattr(step1_module, "run", _fake_step("step1"))
     monkeypatch.setattr(step2_module, "run", _fake_step("step2"))
     monkeypatch.setattr(step3_module, "run", _fake_step("step3"))
@@ -1450,21 +1485,23 @@ def test_postprocess_steps_write_named_dirs_not_analysis_subdir(monkeypatch, tmp
     )
 
     assert output_dirs == {
-        "step1": output_root / "analysis" / "fleet",
-        "step2": output_root / "analysis" / "annual_targets",
-        "step3": output_root / "analysis" / "emissions_inventory",
-        "step4": output_root / "analysis" / "concentrations",
-        "step4b": output_root / "analysis" / "concentration_transects",
-        "step5": output_root / "analysis" / "exposure",
-        "step6": output_root / "analysis" / "delta_concentrations",
-        "step6b": output_root / "analysis" / "delta_transects",
-        "step7": output_root / "analysis" / "delta_exposure",
+
+        "step1": output_root / "postprocess" / "fleet",
+        "step2": output_root / "postprocess" / "annual_targets",
+        "step3": output_root / "postprocess" / "emissions_inventory",
+        "step4": output_root / "postprocess" / "concentrations",
+        "step4b": output_root / "postprocess" / "concentration_transects",
+        "step5": output_root / "postprocess" / "exposure",
+        "step6": output_root / "postprocess" / "delta_concentrations",
+        "step6b": output_root / "postprocess" / "delta_transects",
+        "step7": output_root / "postprocess" / "delta_exposure",
     }
     assert step4_calls["called"] is True
     assert step4_calls["basemap"] == "none"
     assert step6_calls["delta_baseline_concentration_path"] == str(pinned_reference.resolve())
+
     assert step7_calls["concentration_delta_path"] == str(
-        output_root / "analysis" / "delta_concentrations" / "concentration_delta.parquet"
+        output_root / "postprocess" / "delta_concentrations" / "concentration_delta.parquet"
     )
     assert all("postprocess/analysis" not in str(path) for path in output_dirs.values())
     assert set(outputs) == {

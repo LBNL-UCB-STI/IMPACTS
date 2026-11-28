@@ -84,7 +84,7 @@ def test_presim_opens_relocated_catalog_after_bridge_round_trip(tmp_path, monkey
         _load_operation_days_lookup,
     )
 
-    beam_root = tmp_path / "beam_input"
+    beam_root = tmp_path / "beam_data"
     relative_path = "impacts/emissions/emissions_vehicle_categories.csv"
     catalog = beam_root / "sfbay" / relative_path
     catalog.parent.mkdir(parents=True)
@@ -138,7 +138,24 @@ def test_scenario_override_wins_over_start_year():
     assert settings.impacts.scenario == "custom"
 
 
-def test_derive_settings_preserves_relocated_beam_input_paths():
+def test_standard_beam_data_paths_are_defaulted_when_omitted():
+    settings = build_settings_from_pilates(_MINIMAL_BRIDGE)
+
+    assert settings.impacts.activities["emissions_raw_archive"] == "impacts/emissions/emissions_raw.tar.zst"
+    assert settings.impacts.fleet["assignment_model"] == "impacts/emissions/fleet_assignment.yaml"
+    assert settings.impacts.emissions.vehicle_category_metadata_file == (
+        "impacts/emissions/emissions_vehicle_categories.csv"
+    )
+    assert settings.impacts.dispersions.inmap.grid_path == "impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg"
+    assert settings.impacts.dispersions.inmap.isrm_nox_to_no2_ratios_file == (
+        "impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz"
+    )
+    assert settings.impacts.dispersions.aermod.asrv_patterns_file == (
+        "impacts/dispersion/aermod/aermod_patterns_wgs84.parquet"
+    )
+
+
+def test_derive_settings_uses_beam_data_mount_path():
     overrides = {
         "local_input_folder": "/app/workspace/impacts/input",
         "local_output_folder": "/app/workspace/impacts/output",
@@ -161,12 +178,12 @@ def test_derive_settings_preserves_relocated_beam_input_paths():
     }
     settings = build_settings_from_pilates({
         **_MINIMAL_BRIDGE,
-        "beam": {"local_input_folder": "/app/beam_input", "local_output_folder": "/app/impacts_beam_output"},
+        "beam": {"local_input_folder": "/app/beam_data", "local_output_folder": "/app/impacts_beam_output"},
         "impacts": overrides,
     })
     derived = settings.to_dict()
 
-    assert derived["beam"]["local_input_folder"] == "/app/beam_input"
+    assert derived["beam"]["local_input_folder"] == "/app/beam_data"
     assert derived["impacts"]["shared_input_cache_dir"] == "/app/impacts_cache"
     assert derived["impacts"]["population"]["vehicle_folder"] == "vehicle-tech"
     assert derived["impacts"]["activities"]["emissions_raw_archive"] == overrides["activities"]["emissions_raw_archive"]

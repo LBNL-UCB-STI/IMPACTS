@@ -406,7 +406,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     postprocess = subparsers.add_parser("postprocess", help="Run postprocess comparisons and map plots")
     postprocess_group = postprocess.add_mutually_exclusive_group(required=False)
+
     postprocess_group.add_argument("--run-manifest", help="Path to an existing postsim manifest (or legacy pipeline manifest).")
+
     postprocess_group.add_argument(
         "--impact-output-dir",
         help="Path to a completed postsim output folder containing postsim_manifest.yaml (legacy archives are accepted).",
@@ -420,7 +422,9 @@ def build_parser() -> argparse.ArgumentParser:
             "analysis config (inventory_targets, etc.) without re-running the pipeline."
         ),
     )
+
     postprocess.add_argument("--postsim-manifest", "--postprocess-manifest", dest="postprocess_manifest")
+
     postprocess.add_argument(
         "--impact-input-dir",
         action="append",
@@ -604,11 +608,13 @@ def main(argv: list[str] | None = None) -> int:
                 run_manifest_path = args.run_manifest
                 output_root_override = None
             else:
+
                 run_manifest_path = Path(args.impact_output_dir) / "postsim_manifest.yaml"
                 if not Path(run_manifest_path).exists():
                     run_manifest_path = Path(args.impact_output_dir) / "pipeline_manifest.yaml"
                 if not Path(run_manifest_path).exists():
                     parser.error(f"No postsim manifest found in {args.impact_output_dir}")
+
                 output_root_override = args.impact_output_dir
             postprocess_from_pipeline_manifest(
                 run_manifest_path=run_manifest_path,

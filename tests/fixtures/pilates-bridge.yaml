@@ -9,15 +9,15 @@ shared:
       counties: [001]
     local_crs: 26910
 beam:
-  local_input_folder: /app/beam_input
+  local_input_folder: /app/beam_data
   local_output_folder: /app/workspace/beam_output
 impacts:
   local_input_folder: /app/workspace/impacts_inputs
   local_output_folder: /app/workspace/impacts_output
   shared_input_cache_dir: /app/impacts_cache
   population:
-    passenger_folder: /app/beam_input/urbansim
-    freight_folder: /app/beam_input/freight
+    passenger_folder: /app/beam_data/fixture/urbansim
+    freight_folder: /app/beam_data/fixture/freight
   dispersions:
     inmap:
       isrm_zarr: /app/inmap/isrm_v1.2.1.zarr

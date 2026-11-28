@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.2.5 - 2026-11-27
+
+### Added
+
+- Read the exact-year UrbanSim `persons`, `households`, and `blocks` tables from the raw HDF5 supplied by PILATES for exposure population assignment.
+- Add PyTables as a runtime dependency for reading UrbanSim HDF5 files.
+
+### Fixed
+
+- Drain the DuckDB scalar query result before registering a relation, avoiding a connection-in-use error in concentration delta processing.
+
+## v0.2.4 - 2026-11-25
+
+### Changed
+
+- Pass the exact BEAM and exposure inputs into IMPACTS instead of querying Consist for the latest artifacts.
+- Require a single matching run when standalone file discovery encounters multiple BEAM outputs or population files.
+- Accept an explicit same-run OSM PBF path and Consist artifact ID; standalone runs match PILATES by selecting the first top-level PBF in `beam.router_directory`.
+
+### Tests
+
+- Added focused BEAM output selection checks and updated the settings and Consist tests for explicit input paths.
+
+## 2026-11-25
+
+### Changed
+
+- Replace the offline-only web-tile switch with `impacts.analysis.basemap`, supporting `carto` and `none`. Continue accepting `skip_web_tiles` as a compatibility alias.
+
+## v0.2.2 - 2026-11-24
+
+### Added
+
+- Added `impacts.analysis.skip_web_tiles` for offline plotting while preserving concentration layers, road overlays, and scale bars.
+- Use the configured OSM input when IMPACTS runs without an active Consist run, avoiding an unsupported artifact lookup inside the container.
+
+### Tests
+
+- Added coverage for offline basemap behavior and Consist lookup behavior with and without an active run.
+
 ## 2026-05-14
 
 ### Changed

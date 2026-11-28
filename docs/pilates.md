@@ -14,6 +14,7 @@ presim --config /app/workspace/settings.yaml
 postsim --config /app/workspace/settings.yaml
 ```
 
+
 ## Run order and fleet handoff
 
 PILATES owns the cross-model order. Its single IMPACTS-enabled choice runs `presim` before the first BEAM run, makes the generated fleet available to BEAM through its normal artifact handoff, then runs `postsim` after the final BEAM run. PILATES does not need separate switches for presim activities or fleet. IMPACTS does not launch BEAM.
@@ -43,56 +44,48 @@ Outputs are grouped by `run.start_year` and `run.output_run_name` (or `run.scena
 └── reference/beam_concentration_distribution.parquet
 ```
 
-For BREATHE, the Census bundle stays in BEAM data at
-`/app/beam_input/sfbay/impacts/census/breathe-sfbay-2018-v2.tar.gz` and is
-read from the read-only mount. IMPACTS verifies the archive and each declared
-member, then extracts it once under
+For BREATHE 2018, IMPACTS selects the v2 Census bundle from the standard BEAM
+data layout at `<beam.local_input_folder>/sfbay/impacts/census/` and reads it
+from the read-only mount. IMPACTS verifies the archive, embedded manifest,
+and each declared member, then extracts it once under
 `/app/impacts_cache/census/bundles/<bundle-id>-<archive-sha256>/`. The postsim
 manifest records the bundle ID, archive and source-manifest checksums, source
 files and vintages, plus the group-quarters allocation totals and methods.
 ACS, P42, and LUCA remain shared bundle inputs; IMPACTS does not copy them into
-each run's input directory. `impacts.exposure.census_bundle` identifies the
-archive within the mounted BEAM input tree. It is optional: if unset, IMPACTS
-produces raw UrbanSim exposure without ACS weighting or GQ allocation. IMPACTS
-never downloads ACS or Census source files at runtime.
+each run's input directory. If no bundle is present for a region and year,
+IMPACTS logs that ACS weighting and GQ allocation were skipped and produces
+raw UrbanSim exposure. An explicit `impacts.exposure.census_bundle` override
+is supported for custom bundles and fails if the selected path is missing or
+invalid. IMPACTS never downloads ACS or Census source files at runtime.
 
 ## BREATHE container paths
 
-For both presim and postsim, PILATES mounts the staged BEAM tree read-only at
-`/app/beam_input`, sets `beam.local_input_folder: /app/beam_input`, and sets
-`run.region: sfbay`. Relative scenario paths therefore resolve under
-`/app/beam_input/sfbay/`. `derive_settings_from_pilates` preserves these
-configured paths in the derived IMPACTS settings:
+For both presim and postsim, PILATES mounts the staged BEAM data tree read-only
+at `/app/beam_data`, sets `beam.local_input_folder: /app/beam_data`, and sets
+`run.region: sfbay`. IMPACTS resolves standard inputs under
+`/app/beam_data/sfbay/` and `/app/beam_data/common/` using that configured root
+and region. Routine scenario settings can omit standard BEAM data paths:
 
 ```yaml
 impacts:
   population:
-    vehicle_folder: vehicle-tech
-  activities:
-    emissions_raw_archive: impacts/emissions/emissions_raw.tar.zst
-  fleet:
-    assignment_model: impacts/emissions/fleet_assignment.yaml
-  emissions:
-    vehicle_category_metadata_file: impacts/emissions/emissions_vehicle_categories.csv
+    passenger_folder: urbansim/atlas-2019
+    freight_folder: freight/20250730/2018-Baseline
   dispersions:
-    aermod:
-      asrv_patterns_file: impacts/dispersion/aermod/aermod_patterns_wgs84.parquet
     inmap:
-      grid_path: impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg
-      isrm_nox_to_no2_ratios_file: impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz
       isrm_zarr: /app/inmap/isrm_v1.2.1.zarr
-  exposure:
-    census_bundle: impacts/census/breathe-sfbay-2018-v2.tar.gz
   shared_input_cache_dir: /app/impacts_cache
 ```
 
-`vehicle-tech/` continues to supply fleet templates and fuel inputs. The
-vehicle-category catalog is read from its configured location under
-`impacts/emissions/`; no compatibility link under `vehicle-tech/` is needed.
+The standard defaults resolve the EMFAC archive, fleet assignment rules,
+vehicle-category catalog, dispersion grid and matrix, AERMOD patterns, and
+`vehicle-tech/` templates from the mounted tree. A custom dataset can override
+an individual path. Missing required files report their expected locations.
 
 | Container path | Use |
 | --- | --- |
-| `/app/beam_input/sfbay/` | Read-only BEAM scenario inputs, relocated emissions and dispersion files, and the Census bundle. |
+| `/app/beam_data/sfbay/` | Read-only BEAM scenario inputs, emissions and dispersion data, and the optional Census bundle. |
+| `/app/beam_data/common/` | Read-only data shared across regions, when staged by PILATES. |
 | `/app/impacts_cache/` | Writable shared cache for verified Census bundle extractions and raw EMFAC data. |
 | `/app/inmap/` | Optional read-only mount for a local ISRM Zarr when InMAP is enabled and the cache needs its first copy. |
 | `/app/impacts_beam_output/` | Selected current-run BEAM network and emissions skims used by postsim. |
@@ -107,7 +100,7 @@ absent, and confirm the bundle inputs are read from the cache.
 
 PILATES should keep `run.output_run_name` stable across BEAM iterations for the same run. That makes presim outputs and the pinned reference scenario reusable across iterations while keeping different run names and years separate.
 
-Mount the persistent PILATES run workspace at `/app/workspace`, the BEAM input tree at `/app/beam_input`, and one durable shared cache directory at `/app/impacts_cache`. The bridge settings should point IMPACTS outputs and run-specific inputs into `/app/workspace`, BEAM inputs into `/app/beam_input`, and set `impacts.shared_input_cache_dir` to `/app/impacts_cache`. PILATES should mount the same host cache for presim and postsim; by default its host location is `<run.output_directory>/.pilates-cache/impacts`, outside timestamped run folders. IMPACTS stores ISRM copies under `isrm/` and extracted EMFAC raw archives under `emfac_raw/<archive-key>/` within that shared directory.
+Mount the persistent PILATES run workspace at `/app/workspace`, the staged BEAM data tree at `/app/beam_data`, and one durable shared cache directory at `/app/impacts_cache`. The bridge settings should point IMPACTS outputs and run-specific inputs into `/app/workspace`, set `beam.local_input_folder` to `/app/beam_data`, and set `impacts.shared_input_cache_dir` to `/app/impacts_cache`. PILATES should mount the same host cache for presim and postsim; by default its host location is `<run.output_directory>/.pilates-cache/impacts`, outside timestamped run folders. IMPACTS stores ISRM copies under `isrm/`, Census bundle extractions under `census/bundles/`, and extracted EMFAC raw archives under `emfac_raw/<archive-key>/` within that shared directory.
 
 For offline runs, set `impacts.analysis.basemap: none`. IMPACTS still writes the plots with concentration layers, road overlays, and scale bars, without requesting Carto tiles.
 
@@ -134,6 +127,7 @@ impacts:
     osm_network_artifact_id: <consist-artifact-id>
 ```
 
+
 When InMAP is enabled, `impacts.dispersions.inmap.isrm_zarr` may point to a local Zarr store or a public `s3://`, `http://`, or `https://` Zarr store; IMPACTS copies either source into the shared cache. Remote URLs must expose a recursively listable Zarr store; a web page or a link to an archive is not a Zarr store URL. ISRM cache entries are keyed by source URL or local path. EMFAC raw cache entries are keyed by archive path, size, and modification time. To refresh data changed in place, remove the corresponding cache entry. The image does not contain ISRM or other scenario data. A local ISRM source mount is needed only when populating its cache for the first time. Omit the InMAP source mount if that stage is disabled or the configured ISRM store is public.
 
 For example, with Docker:
@@ -141,13 +135,28 @@ For example, with Docker:
 ```bash
 docker run --rm \
   --mount type=bind,src=/path/to/run-workspace,dst=/app/workspace \
-  --mount type=bind,src=/path/to/beam-input,dst=/app/beam_input,readonly \
+  --mount type=bind,src=/path/to/beam-data,dst=/app/beam_data,readonly \
   --mount type=bind,src=/path/to/shared/impacts-cache,dst=/app/impacts_cache \
   <image> derive_settings_from_pilates \
   --pilates-settings /app/workspace/bridge.yaml --output /app/workspace/settings.yaml
 ```
 
-Use the same workspace, BEAM input, and shared-cache mounts with `presim --config /app/workspace/settings.yaml` and `postsim --config /app/workspace/settings.yaml`. For a local ISRM copy, add `--mount type=bind,src=/path/to/isrm_v1.2.1.zarr,dst=/app/inmap/isrm_v1.2.1.zarr,readonly` on the cache's first use and set `isrm_zarr` to that container path. The shared cache must be writable, visible to every run, and large enough for the ISRM and EMFAC raw inputs. For Apptainer/Singularity, bind the workspace, BEAM input, and shared cache as above, adding the local ISRM bind on its first cache population, and run the `docker://` image URI with the command after the image URI.
+Use the same workspace, BEAM data, and shared-cache mounts with `presim --config /app/workspace/settings.yaml` and `postsim --config /app/workspace/settings.yaml`. For a local ISRM copy, add `--mount type=bind,src=/path/to/isrm_v1.2.1.zarr,dst=/app/inmap/isrm_v1.2.1.zarr,readonly` on the cache's first use and set `isrm_zarr` to that container path. The shared cache must be writable, visible to every run, and large enough for the ISRM and EMFAC raw inputs. For Apptainer/Singularity, bind the workspace, BEAM data, and shared cache as above, adding the local ISRM bind on its first cache population, and run the `docker://` image URI with the command after the image URI.
+
+
+## Generated fleet handoff
+
+After fleet generation, presim writes `fleet_manifest.yaml` beside
+`activities_manifest.yaml`. Use the passenger vehicle types and assignments,
+freight vehicle types and carriers, and referenced emissions rates from that run
+when compiling the BEAM launch. For postsim, set `impacts.presim_fleet_manifest`
+to the same manifest's container path. Postsim then uses its matching rates,
+types, assignments, and EMFAC inventories and checks the EMFAC year and scenario.
+
+If the original ATLAS vehicle table is stored under a different name from
+`vehicles.parquet`, set `impacts.fleet.atlas.vehicles_file` to its path
+relative to the BEAM input root, or to an absolute mounted path.
+
 
 ## Example layout
 
@@ -221,17 +230,11 @@ impacts:
   population:
     passenger_folder: urbansim/atlas-2019
     freight_folder: freight/20250730/2018-Baseline
-    vehicle_folder: vehicle-tech
     atlas_year: 2019
     frism_year: 2018
     population_sample: 0.1
     transit_sample: 1.0
-  activities:
-    emissions_raw_archive: impacts/emissions/emissions_raw.tar.zst
-  fleet:
-    assignment_model: impacts/emissions/fleet_assignment.yaml
   emissions:
-    vehicle_category_metadata_file: impacts/emissions/emissions_vehicle_categories.csv
     include_non_osm_car_links: true
     include_passenger: true
     include_freight: true
@@ -242,28 +245,25 @@ impacts:
   dispersions:
     inmap:
       isrm_zarr: ~/Workspace/Simulation/sfbay/inmap/isrm_v1.2.1.zarr
-      isrm_nox_to_no2_ratios_file: impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz
-      grid_path: impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg
       grid_id: isrm
       grid_epsg: 4326
     aermod:
       grid_size_meters: 100.0
-      asrv_patterns_file: impacts/dispersion/aermod/aermod_patterns_wgs84.parquet
       asrv_patterns_epsg: 4326
-  exposure:
-    census_bundle: impacts/census/breathe-sfbay-2018-v2.tar.gz
 ```
 
 The six relocated inputs and the Census bundle live under the SF Bay BEAM input
-tree, visible at `/app/beam_input/sfbay/impacts/` in PILATES. Fleet templates
-and fuel inputs still use `population.vehicle_folder: vehicle-tech`.
+tree, visible at `/app/beam_data/sfbay/impacts/` in PILATES. Fleet templates
+and fuel inputs use the default `vehicle-tech/` tree. The SF Bay 2018 Census
+bundle defaults to v2 when present; custom bundles can use the explicit
+`exposure.census_bundle` override.
 To enable delta comparisons, set
 `impacts.analysis.delta_baseline_concentration_distribution_file` to
 `impacts/baseline/beam_concentration_distribution.parquet`.
 
-For BREATHE, pass `exposure.census_bundle` under `impacts.overrides` in PILATES.
-Use the same relative path under `impacts.exposure` for standalone runs and
-set `population_h5` to the matching UrbanSim forecast. IMPACTS verifies and
+For BREATHE, the default bundle is selected by region and baseline year. An
+explicit `exposure.census_bundle` override is needed only for a custom bundle.
+Set `population_h5` to the matching UrbanSim forecast. IMPACTS verifies and
 extracts the bundle into the shared cache keyed by archive content. A bundle
 run reads the included ACS tables, P42, and LUCA offline.
 

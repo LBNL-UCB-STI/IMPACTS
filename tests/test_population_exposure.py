@@ -2,15 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+
 import hashlib
 import json
 import tarfile
 from zipfile import ZipFile
 
+
 import geopandas as gpd
 import pandas as pd
 import pytest
 from shapely.geometry import box
+
 
 from impacts.census_bundle import stage_census_bundle
 from impacts.pipeline.preprocessing.step1_collect_inputs import _resolve_census_bundle_path
@@ -23,6 +26,7 @@ from impacts.pipeline.preprocessing.step5_build_aermod_cell_attributes import _c
 from impacts.pipeline.preprocessing.step5_build_aermod_cell_attributes import run as run_cell_attribute_step
 from impacts.pipeline.preprocessing.step8_assign_group_quarters_to_grid import _allocate_blocks
 from impacts.pipeline.preprocessing.step8_assign_group_quarters_to_grid import run as run_group_quarters
+
 
 
 def _pipeline(
@@ -148,6 +152,13 @@ def test_offline_census_bundle_allocates_tract_targets_to_the_grid(tmp_path: Pat
             *(source / entry["path"] for entry in manifest["references"]),
         ):
             archive.add(path, arcname=path.relative_to(source))
+    external_manifest = archive_path.with_name("fixture.manifest.json")
+    external_manifest.write_bytes(manifest_path.read_bytes())
+    checksum_sidecar = archive_path.with_name("fixture.tar.gz.sha256")
+    checksum_sidecar.write_text(
+        f"{hashlib.sha256(archive_path.read_bytes()).hexdigest()}  {archive_path.name}\n",
+        encoding="ascii",
+    )
 
     cache = tmp_path / "cache"
     bundle = stage_census_bundle(archive_path, cache, year=2018, region="sfbay", state_fips="06")
@@ -191,6 +202,9 @@ def test_offline_census_bundle_allocates_tract_targets_to_the_grid(tmp_path: Pat
     Path(bundle["luca"]).write_text("corrupt", encoding="utf-8")
     with pytest.raises(ValueError, match="checksum mismatch"):
         stage_census_bundle(archive_path, cache, year=2018, region="sfbay", state_fips="06")
+    checksum_sidecar.write_text(f"{'0' * 64}  {archive_path.name}\n", encoding="ascii")
+    with pytest.raises(ValueError, match="archive checksum mismatch"):
+        stage_census_bundle(archive_path, cache, year=2018, region="sfbay", state_fips="06")
     Path(bundle["luca"]).write_bytes(
         (source / "census/luca/2018/2020LUCA_ST06_address_countlist.csv").read_bytes()
     )
@@ -201,16 +215,42 @@ def test_offline_census_bundle_allocates_tract_targets_to_the_grid(tmp_path: Pat
 
 
 def test_census_bundle_path_is_resolved_from_beam_region_root(tmp_path: Path) -> None:
-    region_root = tmp_path / "beam_input" / "sfbay"
-    bundle = region_root / "impacts/census/bundle.tar.gz"
-    bundle.parent.mkdir(parents=True)
-    bundle.touch()
+    region_root = tmp_path / "beam_data" / "sfbay"
+    census_dir = region_root / "impacts/census"
+    census_dir.mkdir(parents=True)
+    old_bundle = census_dir / "breathe-sfbay-2018-v1.tar.gz"
+    default_bundle = census_dir / "breathe-sfbay-2018-v2.tar.gz"
+    old_bundle.touch()
+    default_bundle.touch()
 
-    assert _resolve_census_bundle_path("impacts/census/bundle.tar.gz", region_root) == bundle.resolve()
-    with pytest.raises(FileNotFoundError, match="BEAM input region"):
-        _resolve_census_bundle_path("impacts/census/missing.tar.gz", region_root)
+    assert _resolve_census_bundle_path(
+        None, region_root, region="sfbay", year=2018
+    ) == default_bundle.resolve()
+    assert _resolve_census_bundle_path(
+        "impacts/census/breathe-sfbay-2018-v1.tar.gz",
+        region_root,
+        region="sfbay",
+        year=2018,
+    ) == old_bundle.resolve()
+    assert _resolve_census_bundle_path(
+        None, region_root, region="other", year=2018
+    ) is None
+    assert _resolve_census_bundle_path(
+        None, region_root, region="sfbay", year=2020
+    ) is None
+    empty_region_root = tmp_path / "empty-beam-input" / "sfbay"
+    empty_region_root.mkdir(parents=True)
+    assert _resolve_census_bundle_path(
+        None, empty_region_root, region="sfbay", year=2018
+    ) is None
+    with pytest.raises(FileNotFoundError, match="Configured impacts.exposure.census_bundle"):
+        _resolve_census_bundle_path(
+            "impacts/census/missing.tar.gz", region_root, region="sfbay", year=2018
+        )
     with pytest.raises(ValueError, match="stay inside the BEAM input region"):
-        _resolve_census_bundle_path("../../outside.tar.gz", region_root)
+        _resolve_census_bundle_path(
+            "../../outside.tar.gz", region_root, region="sfbay", year=2018
+        )
 
 
 def test_multiple_luca_candidates_use_occupancy_when_all_are_verified() -> None:
@@ -238,13 +278,16 @@ def test_population_and_aermod_steps_have_separate_outputs(tmp_path: Path) -> No
     )
     grid.to_parquet(grid_path, index=False)
 
+
     staged_path, counts_path, assignment, household_metadata_path = run_population_assignment_step(
+
         _pipeline(tmp_path, grid_path),
         tmp_path / "preprocess",
         population_inputs={},
     )
 
     assert staged_path is None
+
     assert counts_path is None
     assert assignment is None
     assert household_metadata_path is None
@@ -252,6 +295,7 @@ def test_population_and_aermod_steps_have_separate_outputs(tmp_path: Path) -> No
         _pipeline(tmp_path, grid_path),
         tmp_path / "preprocess",
     )
+
     result = pd.read_parquet(cell_path)
     assert result.to_dict(orient="records") == [
         {"aermod_cell_id": 10, "person_count": 0, "source_urban_class": 0},
@@ -279,7 +323,9 @@ def test_raw_urbansim_h5_assigns_all_residents_once(tmp_path: Path) -> None:
         store.put(
             "/2018/households",
             pd.DataFrame(
+
                 {"household_id": [7, 8, 9], "block_id": [70, 80, 90], "persons": [2, 1, 1]}
+
             ).set_index("household_id"),
         )
         store.put(
@@ -287,7 +333,9 @@ def test_raw_urbansim_h5_assigns_all_residents_once(tmp_path: Path) -> None:
             pd.DataFrame(
                 {
                     "block_id": [70, 80, 90],
+
                     "county_id": ["06001", "06001", "06001"],
+
                     "x": [0.5, None, 3.0],
                     "y": [0.5, None, 3.0],
                 }
@@ -299,9 +347,11 @@ def test_raw_urbansim_h5_assigns_all_residents_once(tmp_path: Path) -> None:
             kind="local", path=population_h5, staged_path=population_h5
         ),
         "year": 2018,
+
         "acs_tables": {"1yr": {}, "5yr": {}},
     }
     staged_path, counts_path, assignment, household_metadata_path = run_population_assignment_step(
+
         _pipeline(tmp_path, grid_path, exposure_enabled=True, output_epsg=4326),
         tmp_path / "preprocess",
         population_inputs=inputs,
@@ -314,6 +364,7 @@ def test_raw_urbansim_h5_assigns_all_residents_once(tmp_path: Path) -> None:
         "residents_outside_grid": 1,
     }
     assert staged_path is not None
+
     assert counts_path is not None
     assert household_metadata_path is not None
     assert not (tmp_path / "preprocess" / "aermod_cell_attributes.parquet").exists()
@@ -331,6 +382,7 @@ def test_raw_urbansim_h5_assigns_all_residents_once(tmp_path: Path) -> None:
         tmp_path / "preprocess",
         population_counts_path=counts_path,
     )
+
     counts = pd.read_parquet(cell_path).set_index("aermod_cell_id")["person_count"]
     assert counts.loc[10] == 2
 

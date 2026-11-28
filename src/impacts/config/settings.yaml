@@ -38,14 +38,12 @@ impacts:
   population:
     passenger_folder: urbansim/atlas-2019
     freight_folder: freight/20250730/2018-Baseline
-    vehicle_folder: vehicle-tech
     atlas_year: 2019
     frism_year: 2018
     population_sample: 0.001
     transit_sample: 1.0
     freight_sample:
   activities:
-    emissions_raw_archive: impacts/emissions/emissions_raw.tar.zst
     region_label: SF
     model_year_groups:
       light_duty:
@@ -100,7 +98,6 @@ impacts:
         NG: [Natural Gas]
         Phe: [Plug-in Hybrid]
   fleet:
-    assignment_model: impacts/emissions/fleet_assignment.yaml
     atlas:
       fuel_map:
         gasoline: [conv, hybrid, cng]
@@ -109,7 +106,6 @@ impacts:
         electricity+gasoline: [phev]
       income_bins: [0, 30, 60, 100, 200, 9999]
   emissions:
-    vehicle_category_metadata_file: impacts/emissions/emissions_vehicle_categories.csv
     # PILATES sets osm_network_file to the exact same-run R5 artifact.
     # Standalone runs select the BEAM-compatible R5 candidate in beam.router_directory.
     osm_network_file:
@@ -126,14 +122,11 @@ impacts:
   dispersions:
     inmap:
       isrm_zarr: ~/Workspace/Simulation/sfbay/inmap/isrm_v1.2.1.zarr
-      isrm_nox_to_no2_ratios_file: impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz
       isrm_nox_to_no2_ratios_apply_tons_per_year_to_ug_per_s: false
-      grid_path: impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg
       grid_id: isrm
       grid_epsg: 4326
     aermod:
       grid_size_meters: 100.0
-      asrv_patterns_file: impacts/dispersion/aermod/aermod_patterns_wgs84.parquet
       asrv_patterns_epsg: 4326
   exposure:
     # Default fallback: impute_inmap_primary_in_aermod_domain

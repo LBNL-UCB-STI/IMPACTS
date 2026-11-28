@@ -473,23 +473,23 @@ def _resolve_emissions_inventory_path(
     except ValueError:
         pass
     # Fallback for runs where preprocessing pre-dates emissions_inventory_file manifest registration.
-    # Keep the presim inventory fallback for older archives missing its manifest entry.
+
+    # The presim activities _tmp dir is a sibling of the postsim output dir under the same parent.
     if settings is not None and output_root is not None:
-        from .config.settings import presim_activities_inventory_root
-        from .manifest.file_ops import resolve_path
+        from .config.settings import presim_activities_tmp_root
         _acts = settings.impacts.activities if isinstance(settings.impacts.activities, dict) else {}
         region_slug = str(_acts.get("region_label") or settings.run.region).lower()
         year = int(settings.run.start_year)
-        outputs_root = resolve_path(settings.impacts.local_output_folder, settings_path)
-        fallback_root = presim_activities_inventory_root(
-            outputs_root,
-            settings.impacts.scenario or "",
-            year=int(settings.run.start_year),
+        fallback_tmp = presim_activities_tmp_root(
+            output_root.parent,
+
             region=str(settings.run.region),
             output_run_name=getattr(settings.run, "output_run_name", None),
             run_scenario=str(settings.run.scenario),
         )
-        fallback = fallback_root / f"{region_slug}-emfac-{year}-inventory-intermediate-with-activity.parquet"
+
+        fallback = fallback_tmp / f"{region_slug}-emfac-{year}-inventory-intermediate-with-activity.parquet"
+
         if fallback.exists():
             logger.info("Resolved emissions inventory via presim fallback: %s", fallback)
             return fallback
@@ -620,7 +620,7 @@ def _run_postprocess_steps(
         run_manifest_path=run_manifest_path,
         output_root=output_root,
     )
-    output_dir = output_root / "analysis"
+    output_dir = output_root / "postprocess"
     modeled_emissions_path = _resolve_modeled_emissions_path(
         settings_path,
         run_manifest_path=run_manifest_path,
@@ -916,7 +916,9 @@ def postprocess_from_pipeline_manifest(
         if settings_override is not None
         else _resolve_settings_path(run_manifest_path, output_root=output_root_arg)
     )
+
     reference_holder: dict[str, Any] = {}
+
     if output_root_arg is None:
         postprocess_outputs = _run_postprocess_steps(
             settings_path,
@@ -936,6 +938,7 @@ def postprocess_from_pipeline_manifest(
             reference_scenario_out=reference_holder,
         )
 
+
     reference_scenario = reference_holder.get("reference_scenario")
     analysis_manifest_path = output_root / "analysis" / "analysis_manifest.yaml"
     write_analysis_manifest(
@@ -948,6 +951,7 @@ def postprocess_from_pipeline_manifest(
     pipeline_manifest["execution"] = {
         **(pipeline_manifest.get("execution", {}) or {}),
         "analysis_completed": True,
+
     }
     output_manifest = (
         Path(manifest_path)

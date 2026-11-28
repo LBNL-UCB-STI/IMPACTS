@@ -26,6 +26,15 @@ def stage_census_bundle(
     bundle_id = archive.name.removesuffix(".tar.gz")
     manifest_name = f"census/{bundle_id}.manifest.json"
     archive_sha256 = _sha256(archive)
+    checksum_path = archive.with_name(f"{archive.name}.sha256")
+    if checksum_path.is_file():
+        checksum_fields = checksum_path.read_text(encoding="ascii").split()
+        expected_sha256 = checksum_fields[0] if checksum_fields else ""
+        if len(expected_sha256) != 64 or any(char not in "0123456789abcdefABCDEF" for char in expected_sha256):
+            raise ValueError(f"Invalid Census bundle checksum sidecar: {checksum_path}")
+        if expected_sha256.lower() != archive_sha256:
+            raise ValueError(f"Census bundle archive checksum mismatch: {archive}")
+    external_manifest_path = archive.with_name(f"{bundle_id}.manifest.json")
     cache_dir = cache_root / "census" / "bundles" / f"{bundle_id}-{archive_sha256}"
     acs_tables = {
         period: {table: f"acs/{year}/{period}/{table.lower()}.dat" for table in tables}
@@ -58,6 +67,10 @@ def stage_census_bundle(
             raise ValueError(f"Census bundle manifest is not a regular file: {manifest_name}")
         with tar.extractfile(manifest_member) as stream:
             source_manifest_bytes = stream.read()
+        if external_manifest_path.is_file() and external_manifest_path.read_bytes() != source_manifest_bytes:
+            raise ValueError(
+                f"Census bundle manifest does not match its staged sidecar: {external_manifest_path}"
+            )
         try:
             manifest = json.loads(source_manifest_bytes)
         except (TypeError, json.JSONDecodeError) as exc:

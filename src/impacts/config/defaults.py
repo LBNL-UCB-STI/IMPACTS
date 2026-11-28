@@ -5,6 +5,23 @@ No other module should define defaults independently.
 """
 
 # ---------------------------------------------------------------------------
+# BEAM data tree layout (paths are relative to <beam-data-root>/<run.region>)
+# ---------------------------------------------------------------------------
+
+beam_data_emissions_raw_archive: str = "impacts/emissions/emissions_raw.tar.zst"
+beam_data_fleet_assignment: str = "impacts/emissions/fleet_assignment.yaml"
+beam_data_vehicle_categories: str = "impacts/emissions/emissions_vehicle_categories.csv"
+beam_data_inmap_grid: str = "impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg"
+beam_data_inmap_nox_to_no2: str = "impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz"
+beam_data_aermod_patterns: str = "impacts/dispersion/aermod/aermod_patterns_wgs84.parquet"
+beam_data_vehicle_folder: str = "vehicle-tech"
+
+beam_data_census_bundles: dict[tuple[str, int], str] = {
+    ("sfbay", 2018): "impacts/census/breathe-sfbay-2018-v2.tar.gz",
+}
+"""Supported baseline Census bundles selected when no explicit override is set."""
+
+# ---------------------------------------------------------------------------
 # Emissions
 # ---------------------------------------------------------------------------
 

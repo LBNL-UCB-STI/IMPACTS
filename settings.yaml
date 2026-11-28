@@ -40,14 +40,12 @@ impacts:
   population:
     passenger_folder: urbansim/atlas-2019
     freight_folder: freight/20250730/2018-Baseline
-    vehicle_folder: vehicle-tech
     atlas_year: 2019
     frism_year: 2018
     population_sample: 0.005
     transit_sample: 1.0
 
   activities:
-    emissions_raw_archive: impacts/emissions/emissions_raw.tar.zst
     region_label: SF
     model_year_groups:
       light_duty:
@@ -104,7 +102,6 @@ impacts:
         Phe: [Plug-in Hybrid]
 
   fleet:
-    assignment_model: impacts/emissions/fleet_assignment.yaml
     atlas:
       fuel_map:
         gasoline: [conv, hybrid, cng]
@@ -114,7 +111,6 @@ impacts:
       income_bins: [0, 30, 60, 100, 200, 9999]
 
   emissions:
-    vehicle_category_metadata_file: impacts/emissions/emissions_vehicle_categories.csv
     pollutants: [NH3, NOx, PM25, SOx, ROG, BC]
     include_non_osm_car_links: true
     include_passenger: true
@@ -128,18 +124,14 @@ impacts:
   dispersions:
     inmap:
       isrm_zarr: ~/Workspace/Simulation/sfbay/inmap/isrm_v1.2.1.zarr
-      isrm_nox_to_no2_ratios_file: impacts/dispersion/inmap/nox_to_no2_full_isrm_matrix.npz
       isrm_nox_to_no2_ratios_apply_tons_per_year_to_ug_per_s: false
-      grid_path: impacts/dispersion/inmap/isrm_polygon_wgs84.gpkg
       grid_id: isrm
       grid_epsg: 4326
     aermod:
       grid_size_meters: 100.0
-      asrv_patterns_file: impacts/dispersion/aermod/aermod_patterns_wgs84.parquet
       asrv_patterns_epsg: 4326
 
   exposure:
-    census_bundle: impacts/census/breathe-sfbay-2018-v2.tar.gz
     # Default fallback: impute_inmap_primary_in_aermod_domain
     # Acceptable values:
     # - inmap_only
@@ -151,6 +143,21 @@ impacts:
     # Optional baseline beam_concentration_distribution.parquet used by postprocess Step 6.
     # Relative paths can refer to the BEAM input tree. Deltas are current run minus baseline.
     # delta_baseline_concentration_distribution_file: impacts/baseline/beam_concentration_distribution.parquet
+
+    inventory_targets:
+      mobile_on_road:
+        PM2.5:
+          columns:
+            - pm25_runex_short_tons_per_year
+            - pm25_idlex_short_tons_per_year
+            - pm25_strex_short_tons_per_year
+            - pm25_pmbw_short_tons_per_year
+            - pm25_pmtw_short_tons_per_year
+        NOx:
+          columns:
+            - nox_runex_short_tons_per_year
+            - nox_idlex_short_tons_per_year
+            - nox_strex_short_tons_per_year
 
     inventory_targets:
       mobile_on_road:

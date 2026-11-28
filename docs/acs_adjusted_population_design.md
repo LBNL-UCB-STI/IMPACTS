@@ -84,10 +84,11 @@ This separation fits the current code: preprocessing Step 1 resolves explicit po
 The household-weight step targets the selected 2018 ACS 1-year county controls and has fixture tests. It was run against the supplied Census bundle and `/2018/households` in the BREATHE `model_data_2019.h5`. All nine county household and household-person controls matched exactly; the input contained 2,731,126 households and 7,195,368 residents. The HDF5 input's block IDs and `county_id` are 2010-vintage Census geography.
 
 The BREATHE bundle contains the baseline ACS tables, 2010 P42 block counts,
-and January 2018 LUCA group quarters address counts. Set
-`impacts.exposure.census_bundle` to the archive path visible to IMPACTS.
-Step 1 verifies file hashes and unpacks the bundle into the shared input
-cache. The configured bundle supplies the ACS tables offline.
+and January 2018 LUCA group quarters address counts. IMPACTS selects the
+standard bundle by region and baseline year, unless
+`impacts.exposure.census_bundle` explicitly overrides it. Step 1 verifies
+file hashes and unpacks the bundle into the shared input cache. The selected
+bundle supplies the ACS tables offline.
 
 Step 8 scales the ACS five-year tract estimates to each county's one-year
 total, then uses positive P42 block counts as shares within each tract.

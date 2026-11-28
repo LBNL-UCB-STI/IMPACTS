@@ -4,10 +4,13 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from impacts.config.settings import Analysis
+
 from impacts.pipeline.postprocess import _common
 
 
 def test_basemap_none_keeps_scale_bar(monkeypatch) -> None:
+
     add_basemap = Mock()
     contextily = SimpleNamespace(
         add_basemap=add_basemap,
@@ -23,4 +26,8 @@ def test_basemap_none_keeps_scale_bar(monkeypatch) -> None:
     add_basemap.assert_not_called()
     add_scalebar.assert_called_once_with(ax)
 
+
+
+def test_analysis_parses_basemap() -> None:
+    assert Analysis.from_dict({"basemap": "none"}).basemap == "none"
 

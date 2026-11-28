@@ -15,14 +15,22 @@ from ...common import resolve_beam_network_local_path
 from ...common import resolve_emissions_skims_local_path
 from ...common import resolve_latest_events_local_path
 from ...common import register_managed_input
-from ...consist_artifacts import BEAM_NETWORK_PREFIX
+
 from ...consist_artifacts import BEAM_EVENTS_PREFIX
+from ...consist_artifacts import BEAM_NETWORK_PREFIX
+
 from ...config.path_registry import build_registry
+from ...config.defaults import beam_data_census_bundles
 from ...config.settings import presim_activities_inventory_root
+from ...config.settings import presim_activities_tmp_root
 from ...manifest.file_ops import resolve_path
 from ...manifest.file_ops import resolve_required_path
 from ...manifest.file_ops import is_remote_path
+
+from ...manifest.file_ops import load_structured_file
 from ...manifest.file_ops import file_entry
+from ...manifest.schema import ActivitiesManifest
+
 from ...isrm_store import localize_isrm_store
 
 logger = logging.getLogger(__name__)
@@ -112,27 +120,26 @@ def _glob_vehicle_types_file(folder: Path, source: str) -> str | None:
     return matches[0] if matches else None
 
 
-def _resolve_region_input_root(*, beam_input_root: Path, region: str) -> Path:
-    candidate = beam_input_root / region
-    if candidate.exists():
+def _resolve_region_data_root(*, beam_data_root: Path, region: str) -> Path:
+    candidate = beam_data_root / region
+    if candidate.is_dir():
         return candidate
-
-    # Some local BEAM datasets already point directly at the region root
-    # (for example a beam-data-sfbay checkout with freight/ and vehicle-tech/ at top level).
-    direct_layout_markers = ("freight", "vehicle-tech", "urbansim", "shape", "r5")
-    if any((beam_input_root / marker).exists() for marker in direct_layout_markers):
-        logger.info(
-            "Preprocess Step 1: using beam.local_input_folder as the region root because %s was not found under %s",
-            region,
-            beam_input_root,
-        )
-        return beam_input_root
-
-    raise FileNotFoundError(f"Region input root not found: {candidate}")
+    raise FileNotFoundError(
+        f"BEAM data region '{region}' was not found at the expected path: {candidate}"
+    )
 
 
-def _resolve_census_bundle_path(configured_path: str, region_input_root: Path) -> Path:
-    raw = Path(configured_path).expanduser()
+def _resolve_census_bundle_path(
+    configured_path: Optional[str],
+    region_input_root: Path,
+    *,
+    region: str,
+    year: int,
+) -> Optional[Path]:
+    default_path = beam_data_census_bundles.get((region, int(year)))
+    if not configured_path and not default_path:
+        return None
+    raw = Path(configured_path or default_path).expanduser()
     region_root = region_input_root.resolve()
     candidate = raw if raw.is_absolute() else region_root / raw
     candidate = candidate.resolve()
@@ -141,12 +148,12 @@ def _resolve_census_bundle_path(configured_path: str, region_input_root: Path) -
             "Relative impacts.exposure.census_bundle must stay inside the BEAM input region: "
             f"{configured_path}"
         )
-    if not candidate.is_file():
+    if configured_path and not candidate.is_file():
         raise FileNotFoundError(
-            "Configured impacts.exposure.census_bundle was not found under the BEAM input region: "
+            "Configured impacts.exposure.census_bundle was not found at: "
             f"{candidate}"
         )
-    return candidate
+    return candidate if candidate.is_file() else None
 
 
 def run(
@@ -167,12 +174,29 @@ def run(
     pipeline = impacts.pipeline
 
     beam_output_root = resolve_required_path(beam.local_output_folder, config_path, "beam.local_output_folder")
-    beam_input_root = resolve_required_path(beam.local_input_folder, config_path, "beam.local_input_folder")
-    region_input_root = _resolve_region_input_root(
-        beam_input_root=Path(beam_input_root),
+    beam_data_root = resolve_required_path(beam.local_input_folder, config_path, "beam.local_input_folder")
+    region_input_root = _resolve_region_data_root(
+        beam_data_root=Path(beam_data_root),
         region=settings.run.region,
     )
     registry = build_registry(settings, config_path)
+    fleet_outputs = None
+    presim_activities = None
+    if impacts.presim_fleet_manifest:
+        fleet_manifest = load_structured_file(
+            resolve_required_path(impacts.presim_fleet_manifest, config_path, "impacts.presim_fleet_manifest")
+        )
+        if fleet_manifest.get("contract_version") != "1":
+            raise ValueError("Unsupported presim fleet manifest contract version.")
+        fleet_outputs = fleet_manifest["outputs"]
+        presim_activities = ActivitiesManifest.from_dict(
+            load_structured_file(fleet_manifest["activities_manifest_path"])
+        )
+        if (
+            presim_activities.calendar_year != settings.run.start_year
+            or presim_activities.scenario != impacts.scenario
+        ):
+            raise ValueError("Presim fleet and postsim do not describe the same year and scenario.")
     input_root.mkdir(parents=True, exist_ok=True)
     staged_events = None
     staged_inmap_grid = None
@@ -197,7 +221,13 @@ def run(
         population_inputs["h5"] = manifest_inputs["exposure_population_h5"]
         population_inputs["year"] = int(settings.run.start_year)
 
-        if impacts.exposure.census_bundle:
+        bundle_path = _resolve_census_bundle_path(
+            impacts.exposure.census_bundle,
+            Path(region_input_root),
+            region=settings.run.region,
+            year=settings.run.start_year,
+        )
+        if bundle_path:
             log_substep_banner("1.6", "stage baseline-year Census input bundle", logger=logger)
             if impacts.shared_input_cache_dir:
                 acs_cache_root = Path(resolve_path(impacts.shared_input_cache_dir, config_path))
@@ -211,9 +241,6 @@ def run(
                 ) / "input_cache"
             from ...census_bundle import stage_census_bundle
 
-            bundle_path = _resolve_census_bundle_path(
-                impacts.exposure.census_bundle, Path(region_input_root)
-            )
             bundle = stage_census_bundle(
                 bundle_path,
                 acs_cache_root,
@@ -224,10 +251,22 @@ def run(
             population_inputs["acs_tables"] = bundle.pop("acs_tables")
             population_inputs["census_bundle"] = bundle
         else:
-            logger.info(
-                "Preprocess Step 1: no Census bundle configured; running raw UrbanSim exposure "
-                "without ACS household weighting or group-quarters allocation."
+            expected = beam_data_census_bundles.get(
+                (settings.run.region, int(settings.run.start_year))
             )
+            expected_path = (
+                f" Expected default path: {Path(region_input_root) / expected}."
+                if expected
+                else ""
+            )
+            logger.info(
+                "Preprocess Step 1: no Census bundle found for %s %s.%s "
+                "Running raw UrbanSim exposure without ACS household weighting or group-quarters allocation.",
+                settings.run.region,
+                settings.run.start_year,
+                expected_path,
+            )
+
 
     log_substep_banner("1.1", "register BEAM output files", logger=logger)
     progress = make_progress("Preprocess Step 1.1", total=3, unit="task", leave=False)
@@ -298,10 +337,12 @@ def run(
             if not osm_folder.is_dir():
                 raise ValueError(f"{label} must point to a directory: {osm_folder}")
             vex_candidates = sorted(
+
                 [
                     path for path in osm_folder.iterdir()
                     if path.is_file() and path.suffix.lower() == ".vex"
                 ],
+
                 key=lambda path: path.name,
             )
             if vex_candidates:
@@ -310,6 +351,7 @@ def run(
                     ", ".join(path.name for path in vex_candidates),
                 )
             pbf_candidates = sorted(
+
                 [
                     path for path in osm_folder.iterdir()
                     if path.is_file() and path.suffix.lower() == ".pbf"
@@ -320,6 +362,7 @@ def run(
                 raise ValueError(
                     f"{label} has no top-level .pbf file required by IMPACTS: {osm_folder}"
                 )
+
             osm_source_path = pbf_candidates[0].resolve()
             manifest_inputs["osm_network"] = file_entry(
                 kind="local", path=osm_source_path, staged_path=osm_source_path
@@ -334,7 +377,8 @@ def run(
 
         _set_progress_task(progress, "emissions rates", step_label="Preprocess Step 1.2")
         emissions_rates_source = str(registry.locate_required(
-            emissions.rates_folder, label="impacts.emissions.rates_folder"
+            presim_activities.outputs["emissions_store_root"] if presim_activities else emissions.rates_folder,
+            label="impacts.emissions.rates_folder",
         ))
         _register_manifest_input(
             manifest_inputs,
@@ -347,7 +391,10 @@ def run(
         progress.update(1)
 
         _set_progress_task(progress, "passenger vehicle types", step_label="Preprocess Step 1.2")
-        passenger_vtypes_path = beam_processing.passenger_vehicle_types_file
+        passenger_vtypes_path = (
+            fleet_outputs["passenger_vehicle_types"]
+            if fleet_outputs is not None else beam_processing.passenger_vehicle_types_file
+        )
         if passenger_vtypes_path:
             passenger_vehicle_types_source = str(registry.locate_required(
                 passenger_vtypes_path, label="impacts.emissions.passenger_vehicle_types_file"
@@ -370,7 +417,10 @@ def run(
         progress.update(1)
 
         _set_progress_task(progress, "freight vehicle types", step_label="Preprocess Step 1.2")
-        freight_vtypes_path = beam_processing.freight_vehicle_types_file
+        freight_vtypes_path = (
+            fleet_outputs["freight_vehicle_types"]
+            if fleet_outputs is not None else beam_processing.freight_vehicle_types_file
+        )
         if freight_vtypes_path:
             freight_vehicle_types_source = str(registry.locate_required(
                 freight_vtypes_path, label="impacts.emissions.freight_vehicle_types_file"
@@ -391,6 +441,17 @@ def run(
             metadata={"artifact_family": "freight_vehicle_types_input"},
         )
         progress.update(1)
+
+        if fleet_outputs is not None:
+            for key in ("passenger_vehicles", "freight_carriers"):
+                assignment_path = registry.locate_required(fleet_outputs[key], label=f"presim fleet {key}")
+                _register_manifest_input(
+                    manifest_inputs,
+                    input_root=input_root,
+                    key=f"{key}_input",
+                    source_path=str(assignment_path),
+                    relative_target=assignment_path.name,
+                )
 
         if emissions.vehicle_category_metadata_file:
             _set_progress_task(progress, "vehicle category metadata", step_label="Preprocess Step 1.2")
@@ -422,7 +483,9 @@ def run(
     )
     passenger_inv_path = emissions.inventory.passenger_file
     freight_inv_path = emissions.inventory.freight_file
-    if passenger_inv_path:
+    if presim_activities:
+        passenger_emfacid_source = presim_activities.outputs["final_activity_by_emfacid_output_passenger"]
+    elif passenger_inv_path:
         passenger_emfacid_source = _resolve_emfacid_path(
             str(registry.locate_required(passenger_inv_path, label="impacts.emissions.inventory.passenger_file")),
             label="passenger",
@@ -432,7 +495,9 @@ def run(
             _find_emfacid_file(_inv_folder, "passenger"),
             "impacts.emissions.inventory.passenger_file (activity-by-emfacid)",
         )
-    if freight_inv_path:
+    if presim_activities:
+        freight_emfacid_source = presim_activities.outputs["final_activity_by_emfacid_output_freight"]
+    elif freight_inv_path:
         freight_emfacid_source = _resolve_emfacid_path(
             str(registry.locate_required(freight_inv_path, label="impacts.emissions.inventory.freight_file")),
             label="freight",
@@ -507,10 +572,18 @@ def run(
 
         if settings.impacts.analysis.inventory_targets:
             _set_progress_task(progress, "emissions inventory", step_label="Preprocess Step 1.3")
+
+            _tmp_root = presim_activities_tmp_root(
+                local_output_folder,
+                region=settings.run.region,
+                output_run_name=getattr(settings.run, "output_run_name", None),
+                run_scenario=settings.run.scenario,
+            )
             _acts = settings.impacts.activities if isinstance(settings.impacts.activities, dict) else {}
             region_slug = str(_acts.get("region_label") or settings.run.region).lower()
             year = int(settings.run.start_year)
-            emissions_inv_path = _inv_folder / f"{region_slug}-emfac-{year}-inventory-intermediate-with-activity.parquet"
+            emissions_inv_path = _tmp_root / f"{region_slug}-emfac-{year}-inventory-intermediate-with-activity.parquet"
+
             required_local_path(emissions_inv_path, "emissions_inventory_file (inventory-intermediate-with-activity)")
             _register_manifest_input(
                 manifest_inputs,

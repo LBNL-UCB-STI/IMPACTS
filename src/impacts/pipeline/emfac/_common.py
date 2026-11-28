@@ -381,9 +381,12 @@ def load_rates_store_relative_paths(
     if activities.get("emissions_store_root"):
         store_root = Path(activities["emissions_store_root"]).expanduser().resolve()
     else:
-        activities_output_root = Path(activities["outputs"]).expanduser().resolve()
+
+        activities_output_root = Path(str(activities["outputs"])).expanduser().resolve()
         frism_year = config["frism"]["year"]
-        store_root = activities_output_root / "emissions" / f"{frism_year}-{str(scenario).strip()}"
+        scenario_id = str(scenario).strip()
+        store_root = activities_output_root / "emissions" / f"{frism_year}-{scenario_id}"
+
     parquet_root = store_root / "dataset"
     duckdb_path = store_root / "dataset.duckdb"
     output_root_path = Path(str(output_root)).expanduser().resolve()

@@ -13,6 +13,13 @@ import pandas as pd
 import yaml
 
 from .defaults import pollutants as canonical_pollutants
+from .defaults import beam_data_aermod_patterns
+from .defaults import beam_data_emissions_raw_archive
+from .defaults import beam_data_fleet_assignment
+from .defaults import beam_data_inmap_grid
+from .defaults import beam_data_inmap_nox_to_no2
+from .defaults import beam_data_vehicle_categories
+from .defaults import beam_data_vehicle_folder
 from .defaults import primary_pm25_integration_strategies as default_primary_pm25_integration_strategies
 from .defaults import primary_pm25_integration_strategy as default_primary_pm25_integration_strategy
 from ._coerce import _required_string, _optional_string, _required_int, _optional_int, _required_float, _optional_float, _required_bool, _coerce_string_list, _reject_unknown_keys
@@ -250,6 +257,7 @@ def _validate_activities_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
         {"folder_in_archive", "fallback_folder_in_archive", "fuel_map", "model_source"},
         "impacts.activities.emissions_inventory",
     )
+    activities.setdefault("emissions_raw_archive", beam_data_emissions_raw_archive)
     return activities
 
 
@@ -257,9 +265,10 @@ def _validate_fleet_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     fleet = _mapping_payload(payload, path="impacts.fleet")
     _reject_unknown_keys(fleet, {"assignment_model", "atlas"}, "impacts.fleet")
     atlas = _mapping_payload(fleet.get("atlas"), path="impacts.fleet.atlas")
-    _reject_unknown_keys(atlas, {"fuel_map", "income_bins"}, "impacts.fleet.atlas")
+    _reject_unknown_keys(atlas, {"fuel_map", "income_bins", "vehicles_file"}, "impacts.fleet.atlas")
     if atlas:
         fleet["atlas"] = atlas
+    fleet.setdefault("assignment_model", beam_data_fleet_assignment)
     return fleet
 
 
@@ -365,12 +374,14 @@ class InmapDispersion:
         )
         return cls(
             isrm_zarr=_optional_string(payload.get("isrm_zarr")),
-            isrm_nox_to_no2_ratios_file=_optional_string(payload.get("isrm_nox_to_no2_ratios_file")),
+            isrm_nox_to_no2_ratios_file=_optional_string(
+                payload.get("isrm_nox_to_no2_ratios_file", beam_data_inmap_nox_to_no2)
+            ),
             isrm_nox_to_no2_ratios_apply_tons_per_year_to_ug_per_s=_required_bool(
                 payload.get("isrm_nox_to_no2_ratios_apply_tons_per_year_to_ug_per_s", False),
                 "impacts.dispersions.inmap.isrm_nox_to_no2_ratios_apply_tons_per_year_to_ug_per_s",
             ),
-            grid_path=_optional_string(payload.get("grid_path")),
+            grid_path=_optional_string(payload.get("grid_path", beam_data_inmap_grid)),
             grid_id=_optional_string(payload.get("grid_id")),
             grid_epsg=_optional_int(payload.get("grid_epsg")),
         )
@@ -391,7 +402,9 @@ class AermodDispersion:
         )
         return cls(
             grid_size_meters=_optional_float(payload.get("grid_size_meters")),
-            asrv_patterns_file=_optional_string(payload.get("asrv_patterns_file")),
+            asrv_patterns_file=_optional_string(
+                payload.get("asrv_patterns_file", beam_data_aermod_patterns)
+            ),
             asrv_patterns_epsg=_optional_int(payload.get("asrv_patterns_epsg")),
         )
 
@@ -414,13 +427,17 @@ class Dispersions:
 class Exposure:
     primary_pm25_integration_strategy: str = default_primary_pm25_integration_strategy
     population_h5: Optional[str] = None
+
     census_bundle: Optional[str] = None
+
 
     @classmethod
     def from_dict(cls, payload: Dict[str, Any]) -> "Exposure":
         _reject_unknown_keys(
             payload,
+
             {"primary_pm25_integration_strategy", "population_h5", "census_bundle"},
+
             "impacts.exposure",
         )
         strategy = _optional_string(payload.get("primary_pm25_integration_strategy"))
@@ -433,7 +450,9 @@ class Exposure:
         return cls(
             primary_pm25_integration_strategy=strategy,
             population_h5=_optional_string(payload.get("population_h5")),
+
             census_bundle=_optional_string(payload.get("census_bundle")),
+
         )
 
 
@@ -727,6 +746,9 @@ class Analysis:
                 "targets",
                 "inventory_targets",
                 "basemap",
+
+                "skip_web_tiles",
+
             },
             "impacts.analysis",
         )
@@ -752,8 +774,10 @@ class Analysis:
             and raw_inventory_targets is None
             and all(v is None for v in raw_pollutant_targets.values())
             and payload.get("delta_baseline_concentration_distribution_file") is None
+
             and payload.get("delta_baseline_concentration_distribution_sha256") is None
             and payload.get("basemap") is None
+            and payload.get("skip_web_tiles") is None
         ):
             return cls()
         if raw_inventory_targets is None:
@@ -774,26 +798,52 @@ class Analysis:
             path_prefix="impacts.analysis.targets",
         )
         raw_basemap = payload.get("basemap")
+
+        legacy_skip_web_tiles = payload.get("skip_web_tiles")
+        if legacy_skip_web_tiles is not None:
+            legacy_basemap = (
+                "none"
+                if _required_bool(
+                    legacy_skip_web_tiles, "impacts.analysis.skip_web_tiles"
+                )
+                else "carto"
+            )
+            if raw_basemap is not None and raw_basemap != legacy_basemap:
+                raise ValueError(
+                    "impacts.analysis.basemap conflicts with the legacy "
+                    "impacts.analysis.skip_web_tiles option"
+                )
+            if raw_basemap is None:
+                raw_basemap = legacy_basemap
+
         basemap = _required_string(
             "carto" if raw_basemap is None else raw_basemap,
             "impacts.analysis.basemap",
         )
         if basemap not in {"carto", "none"}:
-            raise ValueError("impacts.analysis.basemap must be one of: carto, none")
+
+            raise ValueError(
+                "impacts.analysis.basemap must be one of: carto, none"
+
+            )
         reference_sha256 = _optional_string(
             payload.get("delta_baseline_concentration_distribution_sha256")
         )
         if reference_sha256 is not None and (
-            len(reference_sha256) != 64 or any(char not in "0123456789abcdefABCDEF" for char in reference_sha256)
+            len(reference_sha256) != 64
+            or any(char not in "0123456789abcdefABCDEF" for char in reference_sha256)
         ):
             raise ValueError(
-                "impacts.analysis.delta_baseline_concentration_distribution_sha256 must be a 64-character SHA-256 hex digest"
+                "impacts.analysis.delta_baseline_concentration_distribution_sha256 "
+                "must be a 64-character SHA-256 hex digest"
             )
         return cls(
             delta_baseline_concentration_distribution_file=_optional_string(
                 payload.get("delta_baseline_concentration_distribution_file")
             ),
+
             delta_baseline_concentration_distribution_sha256=reference_sha256,
+
             inventory_targets=inventory_targets,
             sector_targets=sector_targets,
             basemap=basemap,
@@ -814,6 +864,7 @@ class Impacts:
     exposure: Exposure
     population: "Population"
     analysis: Analysis = field(default_factory=Analysis)
+    presim_fleet_manifest: Optional[str] = None
 
     @classmethod
     def from_dict(cls, impacts_settings: Dict[str, Any]) -> "Impacts":
@@ -821,7 +872,9 @@ class Impacts:
             impacts_settings,
             {
                 "local_output_folder", "local_input_folder", "shared_input_cache_dir", "seed", "scenario",
-                "pipeline", "population",
+
+                "pipeline", "population", "presim_fleet_manifest",
+
                 "activities", "fleet", "emissions", "dispersions", "exposure", "analysis",
             },
             "impacts",
@@ -835,10 +888,9 @@ class Impacts:
         emissions_folder = (
             str(Path(population.vehicle_folder) / "emissions") if population.vehicle_folder else None
         )
-        if not emissions_payload.get("vehicle_category_metadata_file"):
-            derived = _default_vehicle_category_metadata_file(emissions_folder)
-            if derived:
-                emissions_payload["vehicle_category_metadata_file"] = derived
+        emissions_payload.setdefault(
+            "vehicle_category_metadata_file", beam_data_vehicle_categories
+        )
         if not emissions_payload.get("rates_folder"):
             derived = _default_emissions_rates_folder(emissions_folder, scenario)
             if derived:
@@ -857,6 +909,7 @@ class Impacts:
             activities=activities,
             fleet=fleet,
             emissions=Emissions.from_dict(emissions_payload),
+            presim_fleet_manifest=_optional_string(impacts_settings.get("presim_fleet_manifest")),
             dispersions=Dispersions.from_dict(dict(impacts_settings.get("dispersions", {}) or {})),
             exposure=Exposure.from_dict(dict(impacts_settings.get("exposure", {}) or {})),
             population=population,
@@ -963,7 +1016,7 @@ class Population:
         return cls(
             passenger_folder=_optional_string(payload.get("passenger_folder")),
             freight_folder=_optional_string(payload.get("freight_folder")),
-            vehicle_folder=_optional_string(payload.get("vehicle_folder")),
+            vehicle_folder=_optional_string(payload.get("vehicle_folder", beam_data_vehicle_folder)),
             atlas_year=_optional_int(payload.get("atlas_year")),
             frism_year=_optional_int(payload.get("frism_year")),
             population_sample=_required_float(payload.get("population_sample", 1.0), "impacts.population.population_sample"),
@@ -1019,6 +1072,9 @@ class ImpactsSettings:
                 "local_output_folder": self.impacts.local_output_folder,
                 "local_input_folder": self.impacts.local_input_folder,
                 "shared_input_cache_dir": self.impacts.shared_input_cache_dir,
+
+                "presim_fleet_manifest": self.impacts.presim_fleet_manifest,
+
                 "seed": self.impacts.seed,
                 "scenario": self.impacts.scenario,
                 "pipeline": {
@@ -1034,7 +1090,9 @@ class ImpactsSettings:
                         self.impacts.exposure.primary_pm25_integration_strategy
                     ),
                     "population_h5": self.impacts.exposure.population_h5,
+
                     "census_bundle": self.impacts.exposure.census_bundle,
+
                 },
                 "population": {
                     "passenger_folder": self.impacts.population.passenger_folder,
@@ -1054,7 +1112,9 @@ class ImpactsSettings:
                             for key, value in (
                                 ("osm_network_file", self.impacts.emissions.osm_network_file),
                                 ("osm_network_artifact_id", self.impacts.emissions.osm_network_artifact_id),
+
                                 ("vehicle_category_metadata_file", self.impacts.emissions.vehicle_category_metadata_file),
+
                             )
                             if value is not None
                         },
@@ -1257,7 +1317,7 @@ def _build_emfac_root_from_settings_file(path: Path) -> dict[str, object]:
     scenario_id = str(settings.impacts.scenario)
     region_label = str(activities.get("region_label") or settings.run.region.upper())
 
-    beam_input = Path(resolve_required_path(settings.beam.local_input_folder, path, "beam.local_input_folder")).resolve()
+    beam_data_root = Path(resolve_required_path(settings.beam.local_input_folder, path, "beam.local_input_folder")).resolve()
     registry = build_registry(settings, path)
 
     population_folder = settings.impacts.population.passenger_folder
@@ -1268,6 +1328,9 @@ def _build_emfac_root_from_settings_file(path: Path) -> dict[str, object]:
     if population_folder:
         resolved_pop = registry.locate(population_folder)
         atlas.setdefault("population_folder", str(resolved_pop) if resolved_pop else population_folder)
+    vehicles_file = atlas.get("vehicles_file")
+    if vehicles_file:
+        atlas["vehicles_file"] = str(registry.locate_required(vehicles_file, label="fleet.atlas.vehicles_file"))
     if atlas:
         fleet["atlas"] = atlas
 
@@ -1400,12 +1463,6 @@ def _find_em_vehicle_types_file(folder: Path | None, source: str) -> str | None:
         if f.is_file() and not f.name.startswith(".") and source in f.name.lower() and "--em" in f.name.lower()
     )
     return matches[0] if matches else None
-
-
-def _default_vehicle_category_metadata_file(rates_root: str | None) -> str | None:
-    if not rates_root:
-        return None
-    return str(Path(rates_root) / "emissions_vehicle_categories.csv")
 
 
 def _default_emissions_rates_folder(emissions_root: str | None, scenario: str | None) -> str | None:
@@ -2593,7 +2650,7 @@ def _ingest_fleet_sources(config: dict) -> dict:
         )
         if population_folder:
             pop_path = Path(population_folder)
-            atlas["vehicles_file"] = str(pop_path / "vehicles.parquet")
+            atlas.setdefault("vehicles_file", str(pop_path / "vehicles.parquet"))
             atlas["households_file"] = str(pop_path / "households.parquet")
             atlas["persons_file"] = str(pop_path / "persons.parquet")
         atlas["population_folder"] = population_folder
@@ -2702,7 +2759,10 @@ def load_fleet_workflow_from_activities_manifest(activities_manifest_path: str |
     raw = _build_fleet_config_from_root(_build_emfac_root_from_settings_file(settings_source))
     _validate_fleet(raw, settings_source)
     raw = _ingest_fleet_sources(raw)
-    raw["activities"].update({
+
+    raw["activities"] = {
+        **raw["activities"],
+
         "outputs": manifest["outputs"]["outputs_root"],
         "passenger_rates_file": manifest["outputs"]["passenger_rates_file"],
         "passenger_activity_file": manifest["outputs"]["passenger_activity_file"],
@@ -2711,7 +2771,7 @@ def load_fleet_workflow_from_activities_manifest(activities_manifest_path: str |
         "freight_activity_file": manifest["outputs"]["freight_activity_file"],
         "freight_fleet_file": manifest["outputs"]["freight_fleet_file"],
         "emissions_store_root": manifest["outputs"]["emissions_store_root"],
-    })
+    }
     raw["vehicle_category_metadata_file"] = manifest["vehicle_category_metadata_file"]
     return _build_loaded_fleet_workflow(raw)
 
