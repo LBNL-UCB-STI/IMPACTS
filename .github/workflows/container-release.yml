@@ -51,9 +51,8 @@ jobs:
             "$IMAGE:$VERSION" presim --config /app/workspace/settings.yaml
           docker run --rm \
             --workdir / \
-            --mount "type=bind,src=$PWD/tests/test_container_cli_smoke.py,dst=/tmp/test_container_cli_smoke.py,readonly" \
-            --mount "type=bind,src=$PWD/tests/fixtures,dst=/tmp/fixtures,readonly" \
-            "$IMAGE:$VERSION" python /tmp/test_container_cli_smoke.py
+            --mount "type=bind,src=$PWD/tests,dst=/tmp/tests,readonly" \
+            "$IMAGE:$VERSION" python /tmp/tests/test_container_cli_smoke.py
           docker run --rm \
             --workdir / \
             --mount "type=bind,src=$PWD/tests/test_population_exposure.py,dst=/tmp/test_population_exposure.py,readonly" \
